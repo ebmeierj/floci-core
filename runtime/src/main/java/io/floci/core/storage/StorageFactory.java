@@ -141,6 +141,27 @@ public class StorageFactory {
     }
 
     /**
+     * The store {@code name}: {@link #create(String, String, TypeReference)} for the service {@code name}, in the file
+     * {@code <name>.json}, holding the emulator's {@link StorageSettings#defaultValueType()}. The same store as that
+     * call returns for the file, so a service may use either form. {@code V} is not checked: it must be the
+     * default value type's, as every store of an emulator with a default type holds that type.
+     *
+     * @param name the service whose storage mode and flush interval apply, and the store's file name without
+     *             {@code .json}
+     * @param <V>  the value type, the default value type's
+     * @throws IllegalStateException    when the emulator sets no default value type, or as for {@link #create}
+     * @throws IllegalArgumentException as for {@link #create}
+     */
+    @SuppressWarnings("unchecked")
+    public synchronized <V> StorageBackend<String, V> create(String name) {
+        TypeReference<? extends Map<String, ?>> type = settings.defaultValueType().orElseThrow(() ->
+                new IllegalStateException("create(\"" + name + "\") needs a default value type, and "
+                        + settings.configPrefix() + " sets none: name the file and type with create(service, "
+                        + "fileName, typeReference)"));
+        return create(name, name + ".json", (TypeReference<Map<String, V>>) type);
+    }
+
+    /**
      * As {@link #create}, behind the view the emulator's {@code createGlobal} scoping builds: for resources that
      * belong to a wider scope than {@link #create}'s, or to none (Cloud Storage buckets, OCI compartments).
      *

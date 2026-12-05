@@ -1,6 +1,9 @@
 package io.floci.core.storage;
 
+import tools.jackson.core.type.TypeReference;
+
 import java.time.Duration;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -59,6 +62,15 @@ public interface StorageSettings {
      * {@link WalDialect#PUT_DELETE} for floci-gcp and floci-oci).
      */
     WalDialect walDialect();
+
+    /**
+     * Not a config key: the stored map's type of every store {@link StorageFactory#create(String)} opens, for an
+     * emulator whose stores all hold one value type (floci-az's {@code StoredObject}). Empty by default, and then
+     * {@code create(String)} throws.
+     */
+    default Optional<TypeReference<? extends Map<String, ?>>> defaultValueType() {
+        return Optional.empty();
+    }
 
     /**
      * Not a config key: the emulator's config prefix ({@code floci}, {@code floci-az}, {@code floci-gcp},
