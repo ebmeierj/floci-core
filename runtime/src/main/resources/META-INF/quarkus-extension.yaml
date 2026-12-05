@@ -1,0 +1,6 @@
+name: "Floci Core"
+description: "Shared infrastructure for the Floci cloud emulators: storage, Docker, DNS, TLS, lifecycle and the /_floci control plane"
+metadata:
+  unlisted: true
+  categories:
+    - "miscellaneous"
