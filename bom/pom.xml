@@ -15,7 +15,7 @@
 
     <name>Floci BOM</name>
     <description>
-        The one BOM a Floci emulator imports: the Quarkus platform, docker-java and BouncyCastle versions every
+        The one BOM a Floci emulator imports: the Quarkus platform, Jackson 3, docker-java and BouncyCastle versions every
         emulator builds against (inherited from the parent), and the floci-core artifacts.
     </description>
 

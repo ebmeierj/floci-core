@@ -18,7 +18,7 @@ stay in the emulators.
 |---|---|---|
 | `runtime` | `io.floci:floci-core` | The extension's runtime classes, package `io.floci.core` |
 | `deployment` | `io.floci:floci-core-deployment` | Its build steps (bean registration, native-image registration) |
-| `bom` | `io.floci:floci-bom` | The one BOM an emulator imports: Quarkus, docker-java and BouncyCastle versions, and the floci-core artifacts |
+| `bom` | `io.floci:floci-bom` | The one BOM an emulator imports: Quarkus, Jackson 3, docker-java and BouncyCastle versions, and the floci-core artifacts |
 | `build-tools` | `io.floci:floci-build-tools` | The Checkstyle rules every Floci repository uses |
 | `integration-tests` | not published | An application built on floci-core, tested on the JVM and as a native image |
 

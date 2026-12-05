@@ -9,3 +9,7 @@ mvnw.cmd -text
 *.jar binary
 *.png binary
 *.svg binary
+
+# Storage format fixtures are compared byte for byte.
+runtime/src/test/resources/storage/**/*.wal binary
+runtime/src/test/resources/storage/**/*.json -text
