@@ -76,9 +76,9 @@ class StorageCheckpointTest {
     }
 
     /**
-     * A {@code persistent} or {@code hybrid} store accepts writes before its directory exists, so the checkpoint is
-     * where a directory it cannot create shows. (A WAL store rejects the write itself; see
-     * {@link #checkpointReportsAFailedWriteAfterLoad}.)
+     * A {@code hybrid} store accepts writes before its directory exists, so the checkpoint is where a directory it
+     * cannot create shows. A {@code persistent} store rejects the write itself, and its checkpoint still throws. (So
+     * does a WAL store; see {@link #checkpointReportsAFailedWriteAfterLoad}.)
      */
     @ParameterizedTest
     @EnumSource(value = StorageMode.class, names = {"PERSISTENT", "HYBRID"})
@@ -86,7 +86,7 @@ class StorageCheckpointTest {
         Path invalidParent = tempDir.resolve("not-a-directory-" + mode);
         Files.writeString(invalidParent, "file");
         StorageBackend<String, String> storage = open(mode, invalidParent.resolve("store"), STRING_MAP, 60_000);
-        storage.put("key", "value");
+        putUnlessRejected(mode, storage);
 
         try {
             assertThrows(StorageException.class, storage::checkpoint);
@@ -101,7 +101,7 @@ class StorageCheckpointTest {
         Path invalidParent = tempDir.resolve("flush-not-a-directory-" + mode);
         Files.writeString(invalidParent, "file");
         StorageBackend<String, String> storage = open(mode, invalidParent.resolve("store"), STRING_MAP, 60_000);
-        storage.put("key", "value");
+        putUnlessRejected(mode, storage);
 
         try {
             assertDoesNotThrow(storage::flush);
@@ -235,7 +235,7 @@ class StorageCheckpointTest {
         ScopedStorageBackend<String> scoped = new ScopedStorageBackend<>(
                 new PersistentStorage<>(invalidParent.resolve("store.json"), STRING_MAP), GcpProjectKeys.INSTANCE,
                 ScopeSupplier.fixed("p"), "p");
-        scoped.put("key", "value");
+        assertThrows(StorageException.class, () -> scoped.put("key", "value"));
 
         StorageException failure = assertThrows(StorageException.class, scoped::checkpoint);
         assertSame(StorageException.class, failure.getClass());
@@ -247,6 +247,19 @@ class StorageCheckpointTest {
         working.put("key", "value");
         working.checkpoint();
         assertEquals(Map.of("p/key", "value"), readFile(base.resolve("store.json")));
+    }
+
+    /**
+     * Writes one entry to a store whose directory cannot be created: a {@code persistent} store commits the write to
+     * its file first, so the write is rejected and nothing is kept; a {@code hybrid} store keeps it for later.
+     */
+    private static void putUnlessRejected(StorageMode mode, StorageBackend<String, String> storage) {
+        if (mode == StorageMode.PERSISTENT) {
+            assertThrows(StorageException.class, () -> storage.put("key", "value"));
+            assertTrue(storage.get("key").isEmpty());
+        } else {
+            storage.put("key", "value");
+        }
     }
 
     private static Map<String, String> readFile(Path file) {

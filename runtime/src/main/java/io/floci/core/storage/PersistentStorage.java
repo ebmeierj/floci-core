@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -23,6 +24,15 @@ import java.util.stream.Collectors;
  * Loads all data into memory on startup for fast reads.
  * Write-through on every put/delete.
  * Uses atomic writes (temp file + rename) for safety.
+ *
+ * <p>A put that cannot be saved is undone: {@code put} and {@code putAll} throw {@link StorageException} when the
+ * file cannot be written, and leave the entries and the file as they were, so no value is reported stored that a
+ * restart would lose. The change is made to the map the file is written from, so the file keeps the entry order it
+ * has always had.
+ *
+ * <p>A removal is kept even when it cannot be saved: {@code delete} and {@code clear} log the failure and do not
+ * throw, and the next write that succeeds saves the removal. Putting a removed entry back would undo what the caller
+ * asked to take away, such as a revoked credential.
  */
 public class PersistentStorage<K, V> implements StorageBackend<K, V> {
 
@@ -39,20 +49,29 @@ public class PersistentStorage<K, V> implements StorageBackend<K, V> {
         this.objectMapper = StorageJson.builder().enable(SerializationFeature.INDENT_OUTPUT).build();
     }
 
+    /** @throws StorageException when the file cannot be written; the write is undone */
     @Override
     public synchronized void put(K key, V value) {
-        store.put(key, value);
-        persistToDisk();
+        V previous = store.put(key, value);
+        commitOrUndo(() -> restore(key, previous));
     }
 
-    /** Writes the file once for the whole group. */
+    /**
+     * Writes the file once for the whole group.
+     *
+     * @throws StorageException when the file cannot be written; the whole group is undone
+     */
     @Override
     public synchronized void putAll(Map<K, V> entries) {
         if (entries.isEmpty()) {
             return;
         }
+        Map<K, V> previous = new HashMap<>();
+        for (K key : entries.keySet()) {
+            previous.put(key, store.get(key));
+        }
         store.putAll(entries);
-        persistToDisk();
+        commitOrUndo(() -> previous.forEach(this::restore));
     }
 
     @Override
@@ -79,6 +98,7 @@ public class PersistentStorage<K, V> implements StorageBackend<K, V> {
         return Optional.ofNullable(store.get(key));
     }
 
+    /** Best effort: the entry is removed even when the file cannot be written, and the failure is logged. */
     @Override
     public synchronized void delete(K key) {
         store.remove(key);
@@ -143,12 +163,37 @@ public class PersistentStorage<K, V> implements StorageBackend<K, V> {
         }
     }
 
+    /** Best effort: the entries are removed even when the file cannot be written, and the failure is logged. */
     @Override
     public synchronized void clear() {
         store.clear();
         persistToDisk();
     }
 
+    /**
+     * Writes the store to its file; when that fails, runs {@code undo} to take the change back out of the store and
+     * throws, so the entries again match the file.
+     */
+    private void commitOrUndo(Runnable undo) {
+        try {
+            writeFile();
+        } catch (JacksonException | IOException exception) {
+            undo.run();
+            throw new StorageException("Failed to persist data to " + filePath,
+                    JacksonExceptions.asIOException(exception));
+        }
+    }
+
+    /** Sets {@code key} back to {@code previous}, removing it when it had no value. */
+    private void restore(K key, V previous) {
+        if (previous == null) {
+            store.remove(key);
+        } else {
+            store.put(key, previous);
+        }
+    }
+
+    /** Best effort, for {@link #flush}, {@link #delete} and {@link #clear}: a failure is logged. */
     private synchronized void persistToDisk() {
         try {
             writeFile();
