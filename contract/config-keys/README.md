@@ -17,7 +17,7 @@ python3 -I generate.py --fetch   # git fetch -q origin in the four repos, then r
 python3 -I generate.py           # regenerate from the refs as they are
 ```
 
-The script reads `origin/main` of `floci-aws`, `floci-az`, `floci-gcp` and `floci-oci` with `git show` and `git grep`, never the working trees, so whatever branch is checked out does not matter. It expects the four repos next to this floci-core checkout (`../floci-aws` and so on); use `--root DIR` or `FLOCI_ROOT` for another location, and `--ref REF` for another ref.
+The script reads `origin/main` of `floci-aws`, `floci-az`, `floci-gcp` and `floci-oci` with `git show` and `git grep`, never the working trees, so whatever branch is checked out does not matter. It expects the four repos next to this floci-core checkout (`../floci-aws` and so on), or, in a git worktree, next to the main checkout; use `--root DIR` or `FLOCI_ROOT` for another location, and `--ref REF` for another ref.
 
 To change the mapping, edit the rows in `SECTIONS` in `generate.py` and regenerate. Do not edit the generated files or the part of `config-keys.md` between the `GENERATED` markers.
 

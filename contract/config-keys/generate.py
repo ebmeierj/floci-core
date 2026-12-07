@@ -1258,13 +1258,23 @@ def normalize(text):
 
 
 def default_root():
-    """The directory holding the floci-core checkout, found through git so a worktree works too."""
-    try:
-        common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=HERE,
-                                capture_output=True, text=True, check=True).stdout.strip()
-        return os.path.dirname(os.path.dirname(common))
-    except (OSError, subprocess.CalledProcessError):
-        return os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+    """The directory holding the emulator repos: next to this checkout, or next to the main checkout when this
+    is a git worktree placed elsewhere. Falls back to the first candidate when none holds floci-aws."""
+    candidates = []
+    for args, levels in ((["--show-toplevel"], 1), (["--path-format=absolute", "--git-common-dir"], 2)):
+        try:
+            path = subprocess.run(["git", "rev-parse", *args], cwd=HERE, capture_output=True, text=True,
+                                  check=True).stdout.strip()
+        except (OSError, subprocess.CalledProcessError):
+            continue
+        for _ in range(levels):
+            path = os.path.dirname(path)
+        candidates.append(path)
+    candidates.append(os.path.abspath(os.path.join(HERE, "..", "..", "..")))
+    for path in candidates:
+        if os.path.isdir(os.path.join(path, "floci-aws")):
+            return path
+    return candidates[0]
 
 
 def main():
