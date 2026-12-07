@@ -918,8 +918,7 @@ SECTIONS = [
     ]),
     ("Storage", [
         ("storage.mode", SAME, {e: K("storage.mode") for e in EMU_ORDER},
-         "aws declares `@WithDefault(\"hybrid\")`, but its `application.yml` sets `memory`, so the effective "
-         "default is `memory` in all four."),
+         "`memory` in all four (aws changed its declared default from `hybrid` to `memory`)."),
         ("storage.persistent-path", SAME, {e: K("storage.persistent-path") for e in EMU_ORDER},
          "Every image sets `<PREFIX>STORAGE_PERSISTENT_PATH=/app/data` (`docker/Dockerfile*`). aws's "
          "`HostDefaultsConfigSource` uses a per-user data directory for a native binary outside a container. "

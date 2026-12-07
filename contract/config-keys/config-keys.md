@@ -52,7 +52,7 @@ Not covered: cloud identity and region settings (`default-region`, `default-acco
 
 <!-- BEGIN GENERATED: python3 -I generate.py -->
 
-Keys per emulator on `origin/main`: aws 816, az 245, gcp 123, oci 136. Rows: 27 decided, 26 same key, 19 aws only, 5 stays per emulator, 2 core constant, 1 legacy alias.
+Keys per emulator on `origin/main`: aws 816, az 251, gcp 123, oci 136. Rows: 27 decided, 26 same key, 19 aws only, 5 stays per emulator, 2 core constant, 1 legacy alias.
 
 ### Base and edge
 
@@ -113,7 +113,7 @@ Keys per emulator on `origin/main`: aws 816, az 245, gcp 123, oci 136. Rows: 27 
 
 | Canonical (core) | aws (`floci.`) | az (`floci-az.`) | gcp (`floci-gcp.`) | oci (`floci-oci.`) | Notes |
 |---|---|---|---|---|---|
-| `storage.mode`<br>*same key* | `storage.mode` = `hybrid` (yml `memory`) | `storage.mode` = `memory` | `storage.mode` = `memory` | `storage.mode` = `memory` | aws declares `@WithDefault("hybrid")`, but its `application.yml` sets `memory`, so the effective default is `memory` in all four. |
+| `storage.mode`<br>*same key* | `storage.mode` = `memory` | `storage.mode` = `memory` | `storage.mode` = `memory` | `storage.mode` = `memory` | `memory` in all four (aws changed its declared default from `hybrid` to `memory`). |
 | `storage.persistent-path`<br>*same key* | `storage.persistent-path` = `./data` | `storage.persistent-path` = `./data` | `storage.persistent-path` = `./data` | `storage.persistent-path` = `./data` | Every image sets `<PREFIX>STORAGE_PERSISTENT_PATH=/app/data` (`docker/Dockerfile*`). aws's `HostDefaultsConfigSource` uses a per-user data directory for a native binary outside a container. Read before CDI by every `TlsConfigSource` (aws falls back to `HostDataDir`, the others to `./data`). |
 | `storage.host-persistent-path`<br>*same key* | `storage.host-persistent-path` = `${floci.storage.persistent-path}` (yml `./data`) | `storage.host-persistent-path` = `${floci-az.storage.persistent-path}` (yml `./data`) | `storage.host-persistent-path` = `./data` | `storage.host-persistent-path` = `${floci-oci.storage.persistent-path}` (yml `./data`) | Declared defaults differ (`${<prefix>.storage.persistent-path}` in aws, az, oci; `./data` in gcp), but aws, az and oci set `./data` in `application.yml`, so the effective default is `./data` in all four. aws's `HostDefaultsConfigSource` makes it follow `storage.persistent-path` for a native binary outside a container. A core default written as an expression must use the emulator prefix. |
 | `storage.prune-volumes-on-delete`<br>*same key* | `storage.prune-volumes-on-delete` = `false` | `storage.prune-volumes-on-delete` = `false` | `storage.prune-volumes-on-delete` = `false` | `storage.prune-volumes-on-delete` = `false` |  |
@@ -191,11 +191,11 @@ Corrected or new:
 - The DNS domain is aligned: az now uses `localhost.floci.io` in DNS and certificates, keeping `localhost.floci-az.io` only as a legacy SAN.
 - Docker API timeout: aws `docker.api-timeout-seconds` (`int`, 300) against gcp `docker.api-timeout` (`Duration`, 30s). Same setting, different name, type and default.
 - Request size limit: aws `protocols.max-request-size` (2048, with the root key as a legacy alias), gcp and oci `max-request-size` (512 and 2048), az a hard-coded 2G in `application.yml`.
-- `storage.mode`: aws declares `@WithDefault("hybrid")`, but its `application.yml` sets `memory`, like the others.
+- `storage.mode`: `memory` in all four; aws's declared default was `hybrid` with `memory` set in `application.yml`, and now declares `memory`.
 - `storage.host-persistent-path`: aws, az and oci declare `${<prefix>.storage.persistent-path}` and gcp declares `./data`, but aws, az and oci override it to `./data` in `application.yml`, so the effective default is `./data` in all four.
 - `effectiveBaseUrl()` switches to `https` when TLS is on in aws and oci, not in az and gcp.
 - oci also answers `localhost.localstack.cloud` in its DNS server, although LocalStack compatibility is meant to be aws-only.
-- oci's `TlsConfigSource` logs the TLS proxy port with a fallback of `4566` (aws's port) instead of 4599 (`TlsConfigSource.java:130`); only the log line is affected.
+- oci's `TlsConfigSource` logged the TLS proxy port with a fallback of `4566` (aws's port); it now uses 4599 (`DEFAULT_PORT`).
 - Every `TlsConfigSource` reads its TLS, port, hostname, base-url and persistent-path keys by hard-coded name before CDI starts, so aliases must be visible to that `ConfigSource` too (core is to make its prefix a build-time property).
 - aws already has a relocation interceptor, `FlociConfigRelocationsInterceptor` (`floci.max-request-size` and `floci.ecr-base-uri`), which is prior art for core's interceptor and must keep working.
 

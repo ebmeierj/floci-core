@@ -50,7 +50,7 @@ It reads every file under `src/main/java` that carries `@ConfigMapping`, plus an
 ## Known limits
 
 - It is a lexer and a brace matcher, not a Java compiler. A `@WithDefault` that is not a string literal (a constant reference) is kept as source text in `<...>`; none exist today.
-- Not handled because no repo uses them today: `@WithConverter`, `@WithDefaults`, `@WithUnnamedKey`, `@WithKeys` (flagged if they appear, but names are not adjusted), a naming strategy other than kebab case, and `@ConfigMapping(namingStrategy = ...)`.
+- `@WithConverter` (aws's `docker.connect-timeout`) is reported but does not change the key name. Not handled because no repo uses them today: `@WithDefaults`, `@WithUnnamedKey`, `@WithKeys` (flagged if they appear, but names are not adjusted), a naming strategy other than kebab case, and `@ConfigMapping(namingStrategy = ...)`.
 - Keys read outside `@ConfigMapping` are not inventoried: `@ConfigProperty` injections (for example aws's `localstack.parity`) and the `resolveProperty("floci....")` calls in each `TlsConfigSource`. Hard-coded values are found only where a row in `SECTIONS` names a regex for them.
 - Values set by other config sources are not reflected in the defaults: aws's `HostDefaultsConfigSource` (native binary outside a container), the `ENV` lines of the images (`STORAGE_PERSISTENT_PATH=/app/data` in all four), and `%profile` sections of `application.yml`, which the YAML reader skips.
 - The YAML reader covers the block style the four `application.yml` files use (mappings, scalar and mapping sequences, flow lists, block scalars); anchors, aliases and multi-document files are not supported.
