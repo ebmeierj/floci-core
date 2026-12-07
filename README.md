@@ -24,6 +24,13 @@ stay in the emulators.
 
 `io.floci:floci-core-test`, the test helpers the emulators share, is added with the first helper that moves in.
 
+## Config keys
+
+Core reads one canonical name per setting and is to accept each emulator's current keys through an interceptor.
+[`contract/config-keys/config-keys.md`](contract/config-keys/config-keys.md) maps every core key to the key each
+emulator uses today; it is generated from the four emulators' `@ConfigMapping` interfaces, and
+[its README](contract/config-keys/README.md) explains how to regenerate and check it.
+
 ## Using it in an emulator
 
 ```xml
