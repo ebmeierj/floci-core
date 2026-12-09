@@ -3,7 +3,12 @@ package io.floci.core.storage;
 import org.jboss.logging.Logger;
 import tools.jackson.core.type.TypeReference;
 
+import java.io.IOException;
+import java.nio.file.FileVisitResult;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -94,7 +99,7 @@ public class StorageFactory {
      * How a file was opened, and the view its callers get. {@code opener} is the {@link StoreScoping} that built the
      * view, or {@link #SCOPED} or {@link #REGISTERED}; a later request with another opener throws.
      */
-    private record Store(StorageBackend<?, ?> view, Object opener, String label) {
+    private record Store(StorageBackend<?, ?> view, Object opener, String label, List<Path> files) {
     }
 
     /** A factory whose {@link #create} and {@link #createGlobal} both return unscoped stores. */
@@ -359,6 +364,51 @@ public class StorageFactory {
     }
 
     /**
+     * Clears live stores and deletes unopened JSON stores, WALs and their temporary and migrated files.
+     * Paths the emulator preserves, such as its TLS directory, stay intact. Does not follow symbolic links.
+     * Live backends keep ownership of their files, so an open WAL writer is never unlinked.
+     */
+    public synchronized void clearAll(Set<Path> preservedPaths) {
+        Objects.requireNonNull(preservedPaths, "preservedPaths");
+        lockDataDirectory();
+        clearAll();
+        List<Path> excluded = new ArrayList<>(preservedPaths);
+        for (Store store : storesByPath.values()) {
+            for (Path file : store.files()) {
+                excluded.add(file);
+                excluded.add(file.resolveSibling(file.getFileName() + ".tmp"));
+            }
+        }
+        List<Path> protectedPaths = excluded.stream().map(path -> path.toAbsolutePath().normalize()).toList();
+        try {
+            Files.walkFileTree(dataPath.toAbsolutePath().normalize(), new SimpleFileVisitor<>() {
+                private boolean isProtected(Path path) {
+                    return protectedPaths.stream().anyMatch(path::startsWith);
+                }
+
+                @Override
+                public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                    return isProtected(dir) ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                    String name = file.getFileName().toString();
+                    if (attrs.isRegularFile() && !isProtected(file)
+                            && (name.endsWith(".json") || name.endsWith(".wal")
+                            || name.endsWith(".json.tmp") || name.endsWith(".wal.tmp")
+                            || name.endsWith(".json.migrated") || name.endsWith(".wal.migrated"))) {
+                        Files.delete(file);
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+        } catch (IOException e) {
+            throw new StorageException("Failed to clear unopened stores in " + dataPath, e);
+        }
+    }
+
+    /**
      * The graceful stop: flushes every store, stops their background writers, closes the WAL writers, then releases
      * the data directory. The final flush runs first: a WAL flush compacts and reopens the writer, so flushing after
      * the stop would leave a writer open that nothing closes. Every step runs even when one fails; the first failure
@@ -520,7 +570,9 @@ public class StorageFactory {
         } else if (backend instanceof WalStorage<?, ?> wal) {
             walBackends.add(wal);
         }
-        storesByPath.put(path, new Store(view, opener, label));
+        List<Path> files = backend instanceof WalStorage<?, ?> wal ? wal.files()
+                : backend instanceof InMemoryStorage<?, ?> && opener != REGISTERED ? List.of() : List.of(path);
+        storesByPath.put(path, new Store(view, opener, label, files));
     }
 
     /** Forgets a store {@link #track} added, for a creation that failed after it. */

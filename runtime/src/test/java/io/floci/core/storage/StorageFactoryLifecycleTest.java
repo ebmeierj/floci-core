@@ -2,6 +2,8 @@ package io.floci.core.storage;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.core.type.TypeReference;
 
 import java.io.IOException;
@@ -13,6 +15,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -170,6 +173,162 @@ class StorageFactoryLifecycleTest {
         } finally {
             factory.shutdownAll();
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"persistent", "hybrid", "wal"})
+    void resetBeforeFirstUseDoesNotRestorePersistedState(String mode) throws IOException {
+        StorageFactory first = newFactory(mode);
+        accountStore(first).put("persisted", "v1");
+        first.shutdownAll();
+        Path tls = Files.createDirectories(tempDir.resolve("tls"));
+        Files.writeString(tls.resolve("floci-root-ca.key"), "keep-key");
+        Files.writeString(tls.resolve("floci-server.metadata.json"), "keep-metadata");
+
+        StorageFactory second = newFactory(mode);
+        try {
+            second.clearAll(Set.of(tls));
+        } finally {
+            second.shutdownAll();
+        }
+
+        StorageFactory third = newFactory(mode);
+        try {
+            ScopedStorageBackend<String> store = accountStore(third);
+            assertEquals(Optional.empty(), store.get("persisted"));
+            store.put("after-reset", "v2");
+            assertEquals("keep-key", Files.readString(tls.resolve("floci-root-ca.key")));
+            assertEquals("keep-metadata", Files.readString(tls.resolve("floci-server.metadata.json")));
+        } finally {
+            third.shutdownAll();
+        }
+        StorageFactory fourth = newFactory(mode);
+        try {
+            assertEquals(Optional.of("v2"), accountStore(fourth).get("after-reset"));
+        } finally {
+            fourth.shutdownAll();
+        }
+    }
+
+    @Test
+    void resetClearsUnopenedNestedStoresWithoutFollowingLinks() throws IOException {
+        Path nested = Files.createDirectories(tempDir.resolve("partitioned/key"));
+        Files.writeString(nested.resolve("shard.json"), "{\"stale\":\"value\"}");
+        Files.writeString(nested.resolve("journal.wal"), "stale journal");
+        Files.writeString(nested.resolve("shard.json.tmp"), "stale write");
+        Files.writeString(nested.resolve("shard.json.migrated"), "stale migration");
+        Path outside = Files.createTempFile(tempDir.getParent(), "floci-reset-outside-", ".json");
+        try {
+            Files.writeString(outside, "keep-outside");
+            Files.createSymbolicLink(tempDir.resolve("linked.json"), outside);
+            StorageFactory factory = newFactory("memory");
+            try {
+                factory.clearAll(Set.of());
+                assertFalse(Files.exists(nested.resolve("shard.json")));
+                assertFalse(Files.exists(nested.resolve("journal.wal")));
+                assertFalse(Files.exists(nested.resolve("shard.json.tmp")));
+                assertFalse(Files.exists(nested.resolve("shard.json.migrated")));
+                assertEquals("keep-outside", Files.readString(outside));
+            } finally {
+                factory.shutdownAll();
+            }
+        } finally {
+            Files.delete(outside);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"memory", "persistent", "hybrid"})
+    void resetDeletesStaleWalFilesWhenALiveStoreUsesAnotherMode(String mode) {
+        StorageFactory first = newFactory("wal");
+        accountStore(first).put("persisted", "v1");
+        first.shutdownAll();
+
+        StorageFactory second = newFactory(mode);
+        try {
+            accountStore(second);
+            second.clearAll(Set.of());
+            assertFalse(Files.exists(tempDir.resolve("svc-snapshot.json")));
+            assertFalse(Files.exists(tempDir.resolve("svc.wal")));
+        } finally {
+            second.shutdownAll();
+        }
+        StorageFactory third = newFactory("wal");
+        try {
+            assertEquals(Optional.empty(), accountStore(third).get("persisted"));
+        } finally {
+            third.shutdownAll();
+        }
+    }
+
+    @Test
+    void resetDeletesStaleJsonWhenALiveStoreUsesMemory() {
+        StorageFactory first = newFactory("persistent");
+        accountStore(first).put("persisted", "v1");
+        first.shutdownAll();
+        StorageFactory second = newFactory("memory");
+        try {
+            accountStore(second);
+            second.clearAll(Set.of());
+            assertFalse(Files.exists(tempDir.resolve("svc.json")));
+        } finally {
+            second.shutdownAll();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"persistent", "hybrid", "wal"})
+    void resetKeepsLiveStoresWritable(String mode) {
+        StorageFactory factory = newFactory(mode);
+        try {
+            ScopedStorageBackend<String> store = accountStore(factory);
+            store.put("before-reset", "v1");
+            factory.clearAll(Set.of());
+            assertEquals(Optional.empty(), store.get("before-reset"));
+            store.put("after-reset", "v2");
+        } finally {
+            factory.shutdownAll();
+        }
+        StorageFactory reloaded = newFactory(mode);
+        try {
+            assertEquals(Optional.of("v2"), accountStore(reloaded).get("after-reset"));
+        } finally {
+            reloaded.shutdownAll();
+        }
+    }
+
+    @Test
+    void resetCannotDeleteFilesOwnedByAnotherFactory() {
+        StorageFactory owner = newFactory("persistent");
+        StorageFactory resetter = newFactory("memory");
+        try {
+            accountStore(owner).put("persisted", "v1");
+            assertThrows(IllegalStateException.class, () -> resetter.clearAll(Set.of()));
+            assertFalse(readFile(tempDir.resolve("svc.json")).isEmpty());
+        } finally {
+            resetter.shutdownAll();
+            owner.shutdownAll();
+        }
+    }
+
+    @Test
+    void resetLeavesRegisteredDirectoriesUnderTheirBackendsControl() throws IOException {
+        Path directory = Files.createDirectories(tempDir.resolve("registered"));
+        Path file = directory.resolve("shard.json");
+        StorageFactory factory = newFactory("persistent");
+        try {
+            PersistentStorage<String, String> store = factory.register(directory,
+                    () -> new PersistentStorage<>(file, TYPE), backend -> { });
+            store.put("before-reset", "v1");
+
+            factory.clearAll(Set.of());
+
+            assertEquals(Map.of(), readFile(file));
+            store.put("after-reset", "v2");
+        } finally {
+            factory.shutdownAll();
+        }
+        assertEquals(Map.of("after-reset", "v2"), readFile(file));
     }
 
     /** A hook runs at once over the loaded data and again after every loadAll, in registration order. */
