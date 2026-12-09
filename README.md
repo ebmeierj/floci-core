@@ -77,7 +77,8 @@ Java 25 and Docker:
 `StorageFactory.clearAll()` clears registered stores. For an emulator-wide reset, use
 `clearAll(Set<Path> preservedPaths)` to also delete unopened JSON stores and WAL files under the data directory.
 Preserve non-service directories, such as TLS files. Stop service writers before reset and restore bootstrap
-state afterward. Live backends clear their own files; symbolic links are not followed.
+state afterward. Live backends clear their own files; matching symbolic links are unlinked without following their
+targets.
 
 ## License
 

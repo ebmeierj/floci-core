@@ -8,6 +8,7 @@ import tools.jackson.core.type.TypeReference;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -218,9 +219,10 @@ class StorageFactoryLifecycleTest {
         Files.writeString(nested.resolve("shard.json.tmp"), "stale write");
         Files.writeString(nested.resolve("shard.json.migrated"), "stale migration");
         Path outside = Files.createTempFile(tempDir.getParent(), "floci-reset-outside-", ".json");
+        Path link = tempDir.resolve("linked.json");
         try {
-            Files.writeString(outside, "keep-outside");
-            Files.createSymbolicLink(tempDir.resolve("linked.json"), outside);
+            Files.writeString(outside, "{\"stale\":\"value\"}");
+            Files.createSymbolicLink(link, outside);
             StorageFactory factory = newFactory("memory");
             try {
                 factory.clearAll(Set.of());
@@ -228,12 +230,148 @@ class StorageFactoryLifecycleTest {
                 assertFalse(Files.exists(nested.resolve("journal.wal")));
                 assertFalse(Files.exists(nested.resolve("shard.json.tmp")));
                 assertFalse(Files.exists(nested.resolve("shard.json.migrated")));
-                assertEquals("keep-outside", Files.readString(outside));
+                assertFalse(Files.exists(link, LinkOption.NOFOLLOW_LINKS));
+                assertEquals("{\"stale\":\"value\"}", Files.readString(outside));
+                PersistentStorage<String, String> reloaded = new PersistentStorage<>(link, TYPE);
+                reloaded.load();
+                assertEquals(Optional.empty(), reloaded.get("stale"));
             } finally {
                 factory.shutdownAll();
             }
         } finally {
             Files.delete(outside);
+        }
+    }
+
+    @Test
+    void resetUsesTheRealRootWhenTheConfiguredDirectoryIsASymlink() throws IOException {
+        Path actual = Files.createDirectories(tempDir.resolve("actual"));
+        Path alias = tempDir.resolve("alias");
+        Files.createSymbolicLink(alias, actual);
+        Path unopened = actual.resolve("unopened.json");
+        Files.writeString(unopened, "{\"stale\":\"value\"}");
+
+        StorageFactory factory = newFactory("memory", alias);
+        try {
+            factory.clearAll(Set.of());
+            assertFalse(Files.exists(unopened));
+        } finally {
+            factory.shutdownAll();
+        }
+    }
+
+    @Test
+    void resetPreservesPathsResolvedThroughSymlinkedParents() throws IOException {
+        Path tls = Files.createDirectories(tempDir.resolve("tls"));
+        Path certificate = tls.resolve("certificate.json");
+        Files.writeString(certificate, "{\"keep\":\"value\"}");
+        Path alias = tempDir.resolve("tls-alias");
+        Files.createSymbolicLink(alias, tls);
+
+        StorageFactory factory = newFactory("memory");
+        try {
+            factory.clearAll(Set.of(alias));
+            assertEquals("{\"keep\":\"value\"}", Files.readString(certificate));
+        } finally {
+            factory.shutdownAll();
+        }
+    }
+
+    @Test
+    void resetResolvesDotDotAfterASymlinkBeforeWalking() throws IOException {
+        Path target = Files.createDirectories(tempDir.resolve("target-parent/child"));
+        Path alias = tempDir.resolve("alias");
+        Files.createSymbolicLink(alias, target);
+        Path configured = alias.resolve("..").resolve("sweep");
+        Path actualRoot = target.getParent().resolve("sweep");
+        Path lexicalRoot = tempDir.resolve("sweep");
+        Files.createDirectories(actualRoot);
+        Files.createDirectories(lexicalRoot);
+        Path actualStore = actualRoot.resolve("actual.json");
+        Path lexicalStore = lexicalRoot.resolve("lexical.json");
+        Files.writeString(actualStore, "{\"stale\":\"value\"}");
+        Files.writeString(lexicalStore, "{\"keep\":\"value\"}");
+
+        StorageFactory factory = newFactory("memory", configured);
+        try {
+            factory.clearAll(Set.of());
+            assertFalse(Files.exists(actualStore));
+            assertTrue(Files.exists(lexicalStore));
+        } finally {
+            factory.shutdownAll();
+        }
+    }
+
+    @Test
+    void resetProtectsLiveWalFilesOpenedThroughASymlinkedRoot() throws IOException {
+        Path actual = Files.createDirectories(tempDir.resolve("actual"));
+        Path alias = tempDir.resolve("alias");
+        Files.createSymbolicLink(alias, actual);
+        StorageFactory factory = newFactory("wal", alias);
+        try {
+            ScopedStorageBackend<String> store = accountStore(factory);
+            store.put("before-reset", "v1");
+
+            factory.clearAll(Set.of());
+
+            assertEquals(Optional.empty(), store.get("before-reset"));
+            store.put("after-reset", "v2");
+        } finally {
+            factory.shutdownAll();
+        }
+
+        StorageFactory reloaded = newFactory("wal", actual);
+        try {
+            assertEquals(Optional.of("v2"), accountStore(reloaded).get("after-reset"));
+        } finally {
+            reloaded.shutdownAll();
+        }
+    }
+
+    @Test
+    void resetKeepsRegisteredWalDirectoryUnderBackendControl() throws IOException {
+        Path directory = Files.createDirectories(tempDir.resolve("registered-wal"));
+        Path snapshot = directory.resolve("store-snapshot.json");
+        Path wal = directory.resolve("store.wal");
+        Path sidecar = directory.resolve("backend-sidecar.json");
+        Files.writeString(sidecar, "{\"keep\":\"value\"}");
+        StorageFactory factory = newFactory("memory");
+        try {
+            WalStorage<String, String> store = factory.register(directory,
+                    () -> new WalStorage<>(snapshot, wal, TYPE, 60_000L, WalDialect.PUT_DELETE), backend -> { });
+            store.put("before-reset", "v1");
+
+            factory.clearAll(Set.of());
+
+            assertEquals("{\"keep\":\"value\"}", Files.readString(sidecar));
+            store.put("after-reset", "v2");
+        } finally {
+            factory.shutdownAll();
+        }
+        WalStorage<String, String> reloaded = new WalStorage<>(snapshot, wal, TYPE, 60_000L,
+                WalDialect.PUT_DELETE);
+        try {
+            reloaded.load();
+            assertEquals(Optional.of("v2"), reloaded.get("after-reset"));
+        } finally {
+            reloaded.shutdown();
+        }
+    }
+
+    @Test
+    void memoryResetDoesNotCreateAMissingDataDirectory() {
+        Path missing = tempDir.resolve("missing-data");
+        StorageFactory factory = newFactory("memory", missing);
+        try {
+            StorageBackend<String, String> store = factory.create("svc", "svc.json", TYPE);
+            store.put("before-reset", "v1");
+
+            factory.clearAll(Set.of());
+
+            assertTrue(store.keys().isEmpty());
+            assertFalse(Files.exists(missing));
+        } finally {
+            factory.shutdownAll();
         }
     }
 
@@ -375,7 +513,11 @@ class StorageFactoryLifecycleTest {
     }
 
     private StorageFactory newFactory(String mode) {
-        return new StorageFactory(TestStorageSettings.of(mode, tempDir)
+        return newFactory(mode, tempDir);
+    }
+
+    private StorageFactory newFactory(String mode, Path path) {
+        return new StorageFactory(TestStorageSettings.of(mode, path)
                 .withEmulator("floci", WalDialect.AWS_CBOR)
                 .withHybridFlushInterval(Duration.ofMillis(60_000)));
     }
