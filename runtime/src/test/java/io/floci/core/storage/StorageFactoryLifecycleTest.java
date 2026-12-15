@@ -329,6 +329,56 @@ class StorageFactoryLifecycleTest {
     }
 
     @Test
+    void resetKeepsADirectoryLinkThatALiveWalPathPassesThrough() throws IOException {
+        Path actual = Files.createDirectories(tempDir.resolve("actual"));
+        Files.createSymbolicLink(tempDir.resolve("alias.wal"), actual);
+        StorageFactory factory = newFactory("wal");
+        try {
+            ScopedStorageBackend<String> store = factory.createScoped("svc", "alias.wal/svc.json", TYPE,
+                    AwsAccountKeys.INSTANCE, ScopeSupplier.fixed(ACCOUNT), ACCOUNT);
+            store.put("before-reset", "v1");
+
+            factory.clearAll(Set.of());
+
+            assertTrue(Files.isSymbolicLink(tempDir.resolve("alias.wal")));
+            store.put("after-reset", "v2");
+        } finally {
+            factory.shutdownAll();
+        }
+
+        StorageFactory reloaded = newFactory("wal");
+        try {
+            ScopedStorageBackend<String> store = reloaded.createScoped("svc", "alias.wal/svc.json", TYPE,
+                    AwsAccountKeys.INSTANCE, ScopeSupplier.fixed(ACCOUNT), ACCOUNT);
+            assertEquals(Optional.empty(), store.get("before-reset"));
+            assertEquals(Optional.of("v2"), store.get("after-reset"));
+        } finally {
+            reloaded.shutdownAll();
+        }
+    }
+
+    @Test
+    void resetChangesNothingWhenAKeptPathCannotBeResolved() throws IOException {
+        Path loop = tempDir.resolve("loop-a");
+        Files.createSymbolicLink(loop, tempDir.resolve("loop-b"));
+        Files.createSymbolicLink(tempDir.resolve("loop-b"), loop);
+        Path unopened = tempDir.resolve("unopened.json");
+        Files.writeString(unopened, "{\"stale\":\"value\"}");
+        StorageFactory factory = newFactory("persistent");
+        try {
+            ScopedStorageBackend<String> store = accountStore(factory);
+            store.put("live", "v1");
+
+            assertThrows(StorageException.class, () -> factory.clearAll(Set.of(loop)));
+
+            assertEquals(Optional.of("v1"), store.get("live"));
+            assertTrue(Files.exists(unopened));
+        } finally {
+            factory.shutdownAll();
+        }
+    }
+
+    @Test
     void resetKeepsRegisteredWalDirectoryUnderBackendControl() throws IOException {
         Path directory = Files.createDirectories(tempDir.resolve("registered-wal"));
         Path snapshot = directory.resolve("store-snapshot.json");

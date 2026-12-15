@@ -368,8 +368,9 @@ public class StorageFactory {
     /**
      * Clears live stores and deletes unopened JSON stores, WALs and their temporary and migrated files.
      * Paths the emulator preserves, such as its TLS directory, stay intact. Matching symbolic links are unlinked
-     * without following their targets. Live backends keep ownership of their files, so an open WAL writer is never
-     * unlinked.
+     * without following their targets; links to directories stay, since a live store path may pass through one. Live
+     * backends keep ownership of their files, so an open WAL writer is never unlinked. Kept paths are resolved before
+     * anything is cleared, so a path that cannot be resolved fails the reset with every store unchanged.
      */
     public synchronized void clearAll(Set<Path> preservedPaths) {
         Objects.requireNonNull(preservedPaths, "preservedPaths");
@@ -378,7 +379,6 @@ public class StorageFactory {
             return;
         }
         lockDataDirectory();
-        clearAll();
         Set<Path> protectedPaths = new HashSet<>();
         try {
             for (Path path : preservedPaths) {
@@ -394,6 +394,11 @@ public class StorageFactory {
                     addProtectedPaths(file.resolveSibling(file.getFileName() + ".tmp"), protectedPaths);
                 }
             }
+        } catch (IOException e) {
+            throw new StorageException("Failed to resolve the paths to keep in " + dataPath, e);
+        }
+        clearAll();
+        try {
             Path root = dataDirectoryLock.root();
             Files.walkFileTree(root, new SimpleFileVisitor<>() {
                 private boolean isProtected(Path path) {
@@ -407,6 +412,9 @@ public class StorageFactory {
 
                 @Override
                 public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                    if (attrs.isSymbolicLink() && Files.isDirectory(file)) {
+                        return FileVisitResult.CONTINUE;
+                    }
                     String name = file.getFileName().toString();
                     if ((attrs.isRegularFile() || attrs.isSymbolicLink()) && !isProtected(file)
                             && (name.endsWith(".json") || name.endsWith(".wal")
